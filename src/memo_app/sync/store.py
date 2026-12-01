@@ -278,6 +278,7 @@ def enqueue_memo(conn: sqlite3.Connection, memo_id: int) -> None:
         "recur": row["recur"],
         "remind_advance": row["remind_advance"],
         "category_uuids": cats,
+        "quadrant": row["quadrant"],
     }
     imgs = memo_image_names(conn, memo_id)
     if imgs is not None:

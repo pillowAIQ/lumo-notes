@@ -419,6 +419,10 @@ class Engine:
             protocol.is_uuid(c) for c in cus
         ):
             raise ValueError("category_uuids invalid")
+        if "quadrant" in d:
+            q = d["quadrant"]
+            if isinstance(q, bool) or not isinstance(q, int) or q not in db.QUADRANTS:
+                raise ValueError("quadrant invalid")
         if "images" in d:
             imgs = d["images"]
             if (
@@ -469,6 +473,9 @@ class Engine:
             mid = int(cur.lastrowid)
         # 图片：只有修订携带 images 字段时才替换——旧版本客户端的修订
         # 不含该字段，不能因此清空本机图片
+        # 象限同理：旧版本客户端的修订不含该字段时保留本机值
+        if "quadrant" in d:
+            conn.execute("UPDATE memos SET quadrant = ? WHERE id = ?", (d["quadrant"], mid))
         if "images" in d:
             self._set_memo_images(conn, mid, d["images"])
         # 分类归属：按 uuid 解析本地 id；分类未到时登记 pending_links，
@@ -545,6 +552,7 @@ class Engine:
             recur=d.get("recur"), remind_advance=d.get("remind_advance", 0),
             category_uuids=d.get("category_uuids") or [],
             images=d.get("images") or [],
+            quadrant=d.get("quadrant", 4),
         )
         self._txn_copies += 1
 
@@ -573,6 +581,7 @@ class Engine:
             recur=row["recur"], remind_advance=row["remind_advance"],
             category_uuids=cats,
             images=store.memo_image_names(conn, row["id"]) or [],
+            quadrant=row["quadrant"],
         )
         self._txn_copies += 1
 
@@ -596,7 +605,7 @@ class Engine:
         self, conn, *, content: str, is_pinned, is_done: int,
         created_at, updated_at, deleted_at,
         due_ts, priority, recur, remind_advance, category_uuids,
-        images=(),
+        images=(), quadrant=4,
     ) -> int:
         # 入参可能来自远端 JSON（类型未深校验）——全部收敛后再绑定
         due = self._copy_int(due_ts, -1)
@@ -625,6 +634,11 @@ class Engine:
                  if protocol.is_blob_name(n)][:protocol.MAX_IMAGES_PER_MEMO]
         if names:
             self._set_memo_images(conn, mid, names)
+        q = self._copy_int(quadrant, 4)
+        conn.execute(
+            "UPDATE memos SET quadrant = ? WHERE id = ?",
+            (q if q in db.QUADRANTS else 4, mid),
+        )
         cats = category_uuids if isinstance(category_uuids, list) else []
         for cu in cats:
             if not isinstance(cu, str):

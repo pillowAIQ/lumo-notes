@@ -49,6 +49,7 @@ class Memo:
     notified: int = 0              # 本次截止是否已提醒
     remind_advance: int = 0        # 提前提醒分钟数（0=到期时提醒）
     uuid: str = ""                 # 跨设备稳定身份（同步用）
+    quadrant: int = 4              # 四象限 1=重要且紧急 2=重要不紧急 3=紧急不重要 4=不重要不紧急
 
     @classmethod
     def from_row(cls, row: sqlite3.Row) -> "Memo":
@@ -67,6 +68,7 @@ class Memo:
             notified=row["notified"] if "notified" in keys else 0,
             remind_advance=row["remind_advance"] if "remind_advance" in keys else 0,
             uuid=row["uuid"] if "uuid" in keys else "",
+            quadrant=row["quadrant"] if "quadrant" in keys else 4,
         )
 
 
@@ -142,6 +144,7 @@ def _migrate_memos(conn: sqlite3.Connection) -> None:
         ("recur", "ALTER TABLE memos ADD COLUMN recur TEXT"),
         ("notified", "ALTER TABLE memos ADD COLUMN notified INTEGER NOT NULL DEFAULT 0"),
         ("remind_advance", "ALTER TABLE memos ADD COLUMN remind_advance INTEGER NOT NULL DEFAULT 0"),
+        ("quadrant", "ALTER TABLE memos ADD COLUMN quadrant INTEGER NOT NULL DEFAULT 4"),
     ):
         if col not in cols:
             conn.execute(ddl)
@@ -291,6 +294,20 @@ def toggle_pin(memo_id: int) -> None:
         conn.execute(
             "UPDATE memos SET is_pinned = 1 - is_pinned, updated_at = ? WHERE id = ?",
             (now_iso(), memo_id),
+        )
+        sync_store.enqueue_memo(conn, memo_id)
+
+
+QUADRANTS = (1, 2, 3, 4)
+
+
+def set_quadrant(memo_id: int, quadrant: int) -> None:
+    if isinstance(quadrant, bool) or quadrant not in QUADRANTS:
+        raise ValueError(f"invalid quadrant: {quadrant!r}")
+    with db() as conn:
+        conn.execute(
+            "UPDATE memos SET quadrant = ?, updated_at = ? WHERE id = ?",
+            (quadrant, now_iso(), memo_id),
         )
         sync_store.enqueue_memo(conn, memo_id)
 
