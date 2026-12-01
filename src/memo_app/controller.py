@@ -211,6 +211,7 @@ class Controller(QObject):
         self.widget.done_toggled.connect(self.win.toggle_done)
         self.win.memos_changed.connect(self.widget.reload)
         self.widget.reload()
+        self._sync_hotkey_hints()
 
         # 多设备同步服务（网络全在工作线程，GUI 只收状态信号）
         from .sync.service import SyncService
@@ -361,7 +362,12 @@ class Controller(QObject):
         QSettings().setValue("hotkey", spec_str.strip().lower())
         if self.tray is not None and hasattr(self, "a_capture"):
             self.a_capture.setText(f"快捷记录   {self.hotkey_display()}")
+        self._sync_hotkey_hints()
         return True
+
+    def _sync_hotkey_hints(self) -> None:
+        self.widget.set_hotkey(self.hotkey_display())
+        self.win.set_hotkey_hint(self.hotkey_display())
 
     def open_settings(self, page: str = "general") -> None:
         self.show_main()

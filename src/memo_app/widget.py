@@ -314,6 +314,14 @@ class TodoWidget(QWidget):
         self.more_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         root.addWidget(self.more_label)
 
+        # 快捷方式提示：用户在挂件上最容易看到，快捷键随设置更新（set_hotkey）
+        self.shortcut_label = QLabel()
+        self.shortcut_label.setObjectName("widgetHint")
+        self.shortcut_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.shortcut_label.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
+        root.addWidget(self.shortcut_label)
+        self.set_hotkey("Ctrl+O")
+
         self.hint_label = QLabel("双击打开 · 按住拖动")
         self.hint_label.setObjectName("widgetHint")
         self.hint_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -325,6 +333,9 @@ class TodoWidget(QWidget):
         for button in (self.min_btn, self.hide_btn):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
 
+    def set_hotkey(self, display: str) -> None:
+        self.shortcut_label.setText(f"{display} 随时记一笔 · 输入 / 选分类")
+
     def _set_list_visible(self, on: bool) -> None:
         self.list_scroll.setVisible(on)
         self.list_panel.setVisible(on)
@@ -333,6 +344,7 @@ class TodoWidget(QWidget):
         self._minimized = not self._minimized
         self._set_list_visible(not self._minimized)
         self.hint_label.setVisible(not self._minimized)
+        self.shortcut_label.setVisible(not self._minimized)
         self._sync_header_icons()
         self.min_btn.setAccessibleName("还原桌面挂件" if self._minimized else "最小化桌面挂件")
         self.min_btn.setToolTip("还原待办列表" if self._minimized else "最小化为标题栏")

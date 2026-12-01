@@ -138,6 +138,15 @@ ok(card is not None and "图片 2" in card.badges_label.text(), "卡片显示图
 thumb = pane.img_grid.itemAt(0).widget()
 pane._delete_image(thumb.image_id); QTest.qWait(80)
 ok(len(db.list_memo_images(new[0].id)) == 1 and pane.img_grid.count() == 1, "详情栏删除图片")
+# ---- 快捷方式提示：输入框与桌面挂件都显示当前快捷键和「/ 选分类」----
+from memo_app.widget import TodoWidget
+win.set_hotkey_hint("Ctrl+Shift+K")
+ok("Ctrl+Shift+K" in win.composer_hint.text() and "/分类名" in win.composer_hint.toolTip(), "输入框提示快捷键")
+todo = TodoWidget()
+todo.set_hotkey("Ctrl+Shift+K")
+ok("Ctrl+Shift+K" in todo.shortcut_label.text() and "/" in todo.shortcut_label.text(), "挂件提示快捷键与 /")
+todo._toggle_minimized()
+ok(not todo.shortcut_label.isVisibleTo(todo), "挂件收起时隐藏提示")
 print("ALL OK", flush=True)
 os._exit(0)
 '''

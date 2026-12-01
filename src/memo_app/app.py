@@ -1296,11 +1296,11 @@ class MainWindow(QMainWindow):
         self.save_btn.clicked.connect(self._on_add)
         input_row.addWidget(self.save_btn)
         composer_lay.addLayout(input_row)
-        self.composer_hint = QLabel("Enter 保存  ·  支持「明天9点」设提醒  ·  !高 设优先级")
+        self._hotkey_text = "Ctrl+O"
+        self.composer_hint = QLabel()
         self.composer_hint.setObjectName("composerHint")
         self.composer_hint.setWordWrap(True)
         self.composer_hint.setContentsMargins(34, 0, 0, 0)
-        self.composer_hint.setToolTip("例如：明天9点开会 !高 @每周 提前30分钟\n双击记录编辑，右键可置顶、分类或复制")
         composer_lay.addWidget(self.composer_hint)
         maincol.addWidget(self.composer)
         gap(18, 12)
@@ -1454,10 +1454,7 @@ class MainWindow(QMainWindow):
         self.compose_icon.setVisible(not paper)
         self.composer_lay.setContentsMargins(*((2, 4, 0, 12) if paper else (19, 13, 15, 13)))
         self.composer_hint.setContentsMargins(0 if paper else 34, 0, 0, 0)
-        self.composer_hint.setText(
-            "试试  /工作 归类  ·  明天九点 定时  ·  !高 标急" if paper
-            else "Enter 保存  ·  支持「明天9点」设提醒  ·  !高 设优先级"
-        )
+        self._sync_composer_hint()
         self.input_edit.setPlaceholderText("此刻，写下一句……" if paper else "此刻，有什么想记下来？")
         self.list.setSpacing(0 if paper else 1)
         self.save_btn.setText("记 下" if paper else "记录")
@@ -1963,6 +1960,24 @@ class MainWindow(QMainWindow):
             self.status_label.setText(f"{shown} 条记录  ·  {sync}")
 
     # ---------- 操作 ----------
+
+    def set_hotkey_hint(self, display: str) -> None:
+        """全局快捷记录的快捷键（设置里可改）写进输入框提示。"""
+        self._hotkey_text = display
+        self._sync_composer_hint()
+
+    def _sync_composer_hint(self) -> None:
+        key = self._hotkey_text
+        # 「/分类」只在全局快捷记录小窗里可用，提示里点明入口
+        self.composer_hint.setText(
+            f"明天九点 定时  ·  !高 标急  ·  {key} 随处速记，/ 选分类" if theme.is_paper()
+            else f"Enter 保存  ·  「明天9点」设提醒  ·  !高 设优先级  ·  {key} 随处速记"
+        )
+        self.composer_hint.setToolTip(
+            "例如：明天9点开会 !高 @每周 提前30分钟\n"
+            f"在任何界面按 {key} 呼出快捷记录；在快捷记录里输入 /分类名 归类，Tab 补全\n"
+            "双击记录编辑，右键可置顶、分类或复制"
+        )
 
     def _sync_save_btn(self, text: str) -> None:
         on = bool(text.strip()) or bool(getattr(self, "_pending_images", None))
