@@ -1236,10 +1236,11 @@ class MainWindow(QMainWindow):
         maincol.setSpacing(0)
         self._vertical_gaps = []
 
-        def gap(normal: int, compact: int) -> None:
+        def gap(normal: int, compact: int) -> QSpacerItem:
             spacer = QSpacerItem(0, normal, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
             maincol.addItem(spacer)
             self._vertical_gaps.append((spacer, normal, compact))
+            return spacer
 
         heading = QHBoxLayout()
         heading.setSpacing(10)
@@ -1316,7 +1317,8 @@ class MainWindow(QMainWindow):
         self.composer_hint.setContentsMargins(34, 0, 0, 0)
         composer_lay.addWidget(self.composer_hint)
         maincol.addWidget(self.composer)
-        gap(18, 12)
+        # 输入框、筛选条之后的间距：四象限页两者都隐藏，间距一并收起
+        self._quad_gaps = [gap(18, 12)]
 
         filters = QHBoxLayout()
         self.filter_group = QWidget()
@@ -1340,7 +1342,7 @@ class MainWindow(QMainWindow):
         self.list_heading.setObjectName("listHeading")
         filters.addWidget(self.list_heading)
         maincol.addLayout(filters)
-        gap(12, 10)
+        self._quad_gaps.append(gap(12, 10))
 
         # 回收站横幅：仅回收站模式显示（返回 + 计数 + 清空）
         self.trash_bar = QWidget()
@@ -1715,9 +1717,7 @@ class MainWindow(QMainWindow):
         self.page_title.setProperty("compact", compact)
         self.page_title.style().unpolish(self.page_title)
         self.page_title.style().polish(self.page_title)
-        for spacer, normal, small in self._vertical_gaps:
-            spacer.changeSize(0, small if compact else normal,
-                              QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self._apply_gaps()
         self.content_layout.invalidate()
         self._set_page_title(self.page_title.toolTip() or self.page_title.text())
 
@@ -1830,6 +1830,14 @@ class MainWindow(QMainWindow):
 
     # ---------- 数据 ----------
 
+    def _apply_gaps(self) -> None:
+        compact = self.width() < 880
+        quadrant = self._quadrant_shown()
+        for spacer, normal, small in self._vertical_gaps:
+            h = 0 if quadrant and spacer in self._quad_gaps else small if compact else normal
+            spacer.changeSize(0, h, QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed)
+        self.content_layout.invalidate()
+
     def reload(self) -> None:
         self._reload_gen += 1
         self._leaving_ids.clear()
@@ -1843,6 +1851,9 @@ class MainWindow(QMainWindow):
         self._rebuild_sidebar()
         quadrant = self._quadrant_shown()
         self.filter_group.setVisible(not self.trash_mode and not quadrant)
+        # 四象限页把纵向空间都留给四格；新建备忘录走「所有笔记」或全局速记
+        self.composer.setVisible(not self.trash_mode and not quadrant)
+        self._apply_gaps()
         self.list_heading.setVisible(not quadrant and self.width() >= 880)
         if quadrant:
             self._reload_quadrants()

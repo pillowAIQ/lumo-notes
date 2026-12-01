@@ -182,10 +182,16 @@ QTest.mouseClick(view.card(ids["丁"]).done_btn, Qt.MouseButton.LeftButton)
 QTest.qWait(80)
 ok(view.card(ids["丁"]) is None and view.panels[4].count.text() == "0", "完成后移出四象限")
 
-# 在四象限页新建 -> 默认 Q4
+# 四象限页不显示输入框；在所有笔记新建 -> 默认 Q4
+ok(not win.composer.isVisibleTo(win), "四象限页隐藏输入框")
+ok(all(sp.sizeHint().height() == 0 for sp in win._quad_gaps), "四象限页收起输入框间距")
+win.show_notes(); QTest.qWait(30)
+ok(win.composer.isVisibleTo(win), "所有笔记显示输入框")
+ok(all(sp.sizeHint().height() > 0 for sp in win._quad_gaps), "所有笔记恢复间距")
 win.input_edit.setText("新想法")
 QTest.keyClick(win.input_edit, Qt.Key.Key_Return)
 QTest.qWait(50)
+win.show_quadrants(); QTest.qWait(30)
 new_id = next(m.id for m in db.list_memos() if m.content == "新想法")
 ok(view.card(new_id) is not None and view.panels[4].count.text() == "1", "新建默认进 Q4")
 
