@@ -43,6 +43,7 @@ from . import nlp_time
 from .category_dialog import CategoryPickerDialog
 from .db import Category, Memo
 from .detail_pane import DetailPane
+from .quadrant_view import QuadrantView
 from .icons import make_icon, mark_pixmap, ui_icon
 from .settings_dialog import SettingsView
 from .task_dialog import TaskPropsDialog
@@ -343,6 +344,7 @@ def cat_marker(cat_id: int, size: int = 16) -> QPixmap:
 
 
 _CAT_MIME = "application/x-lumo-category"
+QUADRANT_ROW = -1  # 侧栏「四象限」行的 cat_id；0 =「所有笔记」，>0 = 分类
 
 
 class CategoryRow(QWidget):
@@ -363,19 +365,20 @@ class CategoryRow(QWidget):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName(f"{name}，{count} 条备忘录")
-        self.setToolTip(name if cat_id == 0 else f"{name}\n按住拖动可调整顺序")
+        self.setToolTip(name if cat_id <= 0 else f"{name}\n按住拖动可调整顺序")
         self._press_pos: QPoint | None = None
         self._drop_mark: str | None = None  # "above" / "below"：拖放落点指示线
-        self.setAcceptDrops(cat_id != 0)
+        self.setAcceptDrops(cat_id > 0)
 
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(10, 0, 6, 0)
+        # 分类是「分类」标题下的下一级：缩进一格
+        lay.setContentsMargins(22 if cat_id > 0 else 10, 0, 6, 0)
         lay.setSpacing(9)
 
         icon = QLabel()
         icon.setPixmap(
-            ui_icon("notes", theme.c("muted"), 16).pixmap(16, 16) if cat_id == 0
-            else cat_marker(cat_id, 16)
+            ui_icon("grid" if cat_id == QUADRANT_ROW else "notes", theme.c("muted"), 16).pixmap(16, 16)
+            if cat_id <= 0 else cat_marker(cat_id, 16)
         )
         icon.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, True)
         lay.addWidget(icon)
@@ -421,7 +424,7 @@ class CategoryRow(QWidget):
 
     def mouseMoveEvent(self, e):  # noqa: N802
         if (
-            self.cat_id != 0 and self._press_pos is not None
+            self.cat_id > 0 and self._press_pos is not None
             and e.buttons() & Qt.MouseButton.LeftButton
             and (e.position().toPoint() - self._press_pos).manhattanLength()
             >= QApplication.startDragDistance()
@@ -510,18 +513,18 @@ class CategoryRow(QWidget):
             return
         # Alt+↑ / Alt+↓：键盘调整分类顺序
         if (
-            self.cat_id != 0 and e.modifiers() & Qt.KeyboardModifier.AltModifier
+            self.cat_id > 0 and e.modifiers() & Qt.KeyboardModifier.AltModifier
             and e.key() in (Qt.Key.Key_Up, Qt.Key.Key_Down)
         ):
             self.move_requested.emit(self.cat_id, self.cat_id, e.key() == Qt.Key.Key_Down)
             return
-        if e.key() == Qt.Key.Key_Delete and self.cat_id != 0:
+        if e.key() == Qt.Key.Key_Delete and self.cat_id > 0:
             self.delete_requested.emit(self.cat_id)
             return
         super().keyPressEvent(e)
 
     def focusInEvent(self, e):  # noqa: N802
-        self.del_btn.setVisible(self.cat_id != 0)
+        self.del_btn.setVisible(self.cat_id > 0)
         super().focusInEvent(e)
 
     def focusOutEvent(self, e):  # noqa: N802
@@ -530,7 +533,7 @@ class CategoryRow(QWidget):
 
     def _sync_delete_visibility(self) -> None:
         self.del_btn.setVisible(
-            self.cat_id != 0 and (self.underMouse() or self.hasFocus() or self.del_btn.hasFocus())
+            self.cat_id > 0 and (self.underMouse() or self.hasFocus() or self.del_btn.hasFocus())
         )
 
     def eventFilter(self, obj, e):  # noqa: N802
@@ -543,7 +546,7 @@ class CategoryRow(QWidget):
         return super().eventFilter(obj, e)
 
     def enterEvent(self, e):  # noqa: N802
-        self.del_btn.setVisible(self.cat_id != 0)
+        self.del_btn.setVisible(self.cat_id > 0)
         super().enterEvent(e)
 
     def leaveEvent(self, e):  # noqa: N802
@@ -1041,6 +1044,8 @@ class MainWindow(QMainWindow):
         self.tray_available = False
         self.controller = None
         self.selected_category: int | None = None
+        # 主内容视图："quadrant" 四象限（启动默认）/ "notes" 按分类的记录列表
+        self.view_mode = "quadrant"
         self.status_filter = "all"
         self._memos: list[Memo] = []
         self._categories: list[Category] = []
@@ -1383,6 +1388,10 @@ class MainWindow(QMainWindow):
         ev.addWidget(self.empty_label)
         ev.addStretch(2)
         self.stack.addWidget(empty_wrap)
+        self.quadrant_view = QuadrantView()
+        self.quadrant_view.memo_clicked.connect(self._select_quadrant_memo)
+        self.quadrant_view.done_clicked.connect(self.toggle_done)
+        self.stack.addWidget(self.quadrant_view)
         maincol.addWidget(self.stack, 1)
 
         bottom = QHBoxLayout()
@@ -1442,6 +1451,7 @@ class MainWindow(QMainWindow):
         self._on_sync_status(self._sync_text)
         self._apply_style_layout()
         self.composer.update()
+        self.quadrant_view.retheme()
         if hasattr(self, "_all_memos"):
             self._sidebar_signature = None
             self.reload()
@@ -1482,7 +1492,7 @@ class MainWindow(QMainWindow):
                 counts[cat_id] = counts.get(cat_id, 0) + 1
         signature = (
             tuple((c.id, c.name, counts.get(c.id, 0)) for c in self._categories),
-            len(self._all_memos), self.selected_category, self.trash_mode,
+            len(self._all_memos), self.selected_category, self.trash_mode, self.view_mode,
         )
         if signature == getattr(self, "_sidebar_signature", None):
             return
@@ -1494,9 +1504,7 @@ class MainWindow(QMainWindow):
             for i in range(self.side_rows.count()):
                 w = self.side_rows.itemAt(i).widget()
                 if isinstance(w, CategoryRow):
-                    sel = (self.selected_category is None if w.cat_id == 0
-                           else self.selected_category == w.cat_id)
-                    w.set_selected(sel and not self.trash_mode)
+                    w.set_selected(self._side_row_selected(w.cat_id))
             return
         focused = QApplication.focusWidget()
         focused_cat = focused.cat_id if isinstance(focused, CategoryRow) else None
@@ -1507,17 +1515,20 @@ class MainWindow(QMainWindow):
                 w.hide()  # 立即从界面消失；真正销毁要等回到事件循环
                 w.deleteLater()
 
-        all_row = CategoryRow(0, "所有笔记", len(self._all_memos))
-        all_row.set_selected(self.selected_category is None and not self.trash_mode)
-        all_row.activated.connect(self._on_cat_select)
-        self.side_rows.addWidget(all_row)
-        if focused_cat == 0:
-            QTimer.singleShot(0, all_row, all_row.setFocus)
+        open_count = sum(1 for m in self._all_memos if not m.is_done)
+        for row_id, label, count in ((QUADRANT_ROW, "四象限", open_count),
+                                     (0, "所有笔记", len(self._all_memos))):
+            row = CategoryRow(row_id, label, count)
+            row.set_selected(self._side_row_selected(row_id))
+            row.activated.connect(self._on_cat_select)
+            self.side_rows.addWidget(row)
+            if focused_cat == row_id:
+                QTimer.singleShot(0, row, row.setFocus)
 
         self.side_rows.addWidget(self.section_header)
         for cat in self._categories:
             row = CategoryRow(cat.id, cat.name, counts.get(cat.id, 0))
-            row.set_selected(self.selected_category == cat.id and not self.trash_mode)
+            row.set_selected(self._side_row_selected(cat.id))
             row.activated.connect(self._on_cat_select)
             row.delete_requested.connect(self._on_cat_delete)
             row.move_requested.connect(self._on_cat_move)
@@ -1525,8 +1536,24 @@ class MainWindow(QMainWindow):
             if focused_cat == cat.id:
                 QTimer.singleShot(0, row, row.setFocus)
 
+    def _side_row_selected(self, row_id: int) -> bool:
+        if self.trash_mode:
+            return False
+        if row_id == QUADRANT_ROW:
+            return self.view_mode == "quadrant"
+        if self.view_mode != "notes":
+            return False
+        return self.selected_category == (row_id or None)
+
+    def show_notes(self) -> None:
+        self._on_cat_select(0)
+
+    def show_quadrants(self) -> None:
+        self._on_cat_select(QUADRANT_ROW)
+
     def _on_cat_select(self, cat_id: int) -> None:
-        self.selected_category = None if cat_id == 0 else cat_id
+        self.view_mode = "quadrant" if cat_id == QUADRANT_ROW else "notes"
+        self.selected_category = cat_id if cat_id > 0 else None
         if self.trash_mode:
             self._set_trash(False)
         else:
@@ -1675,7 +1702,7 @@ class MainWindow(QMainWindow):
         self.side_layout.setContentsMargins(10 if compact else 12, 14 if compact else 18, 10 if compact else 12, 10)
         self.date_label.setVisible(not compact and not theme.is_paper())
         self.footer_hint.setVisible(not compact)
-        self.list_heading.setVisible(not compact)
+        self.list_heading.setVisible(not compact and not self._quadrant_shown())
         self.page_title.setProperty("compact", compact)
         self.page_title.style().unpolish(self.page_title)
         self.page_title.style().polish(self.page_title)
@@ -1709,7 +1736,6 @@ class MainWindow(QMainWindow):
         self.trash_mode = on
         self.trash_btn.setChecked(on)
         self.composer.setVisible(not on)
-        self.filter_group.setVisible(not on)
         self.search_edit.setPlaceholderText("搜索回收站    Ctrl+F" if on else "搜索笔记    Ctrl+F")
         self.search_edit.setAccessibleName("搜索回收站" if on else "搜索备忘录")
         self.search_edit.blockSignals(True)
@@ -1800,9 +1826,19 @@ class MainWindow(QMainWindow):
         self._reload_gen += 1
         self._leaving_ids.clear()
         flash_id, self._flash_id = self._flash_id, None
+        query = self.search_edit.text()
+        if query.strip() and self.view_mode == "quadrant" and not self.trash_mode:
+            # 四象限页不做搜索：输入搜索词时切到「所有笔记」显示结果
+            self.view_mode = "notes"
+            self.selected_category = None
         self._refresh_category_data()
         self._rebuild_sidebar()
-        query = self.search_edit.text()
+        quadrant = self._quadrant_shown()
+        self.filter_group.setVisible(not self.trash_mode and not quadrant)
+        self.list_heading.setVisible(not quadrant and self.width() >= 880)
+        if quadrant:
+            self._reload_quadrants()
+            return
         memos = db.list_memos(trash=self.trash_mode, query=query) if self.trash_mode or query else self._all_memos
         if not self.trash_mode:
             memos = self._filter_by_category(memos)
@@ -1884,6 +1920,37 @@ class MainWindow(QMainWindow):
         self._update_status(len(memos))
         self.memos_changed.emit()
 
+    def _quadrant_shown(self) -> bool:
+        return self.view_mode == "quadrant" and not self.trash_mode
+
+    def _reload_quadrants(self) -> None:
+        memos = [m for m in self._all_memos if not m.is_done]
+        self._memos = memos
+        self._set_page_title("四象限")
+        self.page_subtitle.setText("先做重要的事，再处理紧急的事。")
+        if self._detail_id is not None and not any(m.id == self._detail_id for m in memos):
+            self._detail_id = None
+        self._reloading = True  # 清空列表时的选中变化不改详情栏绑定
+        try:
+            self.list.clear()
+        finally:
+            self._reloading = False
+        self.quadrant_view.set_memos(memos, self._detail_id)
+        self.stack.setCurrentWidget(self.quadrant_view)
+        self.detail.show_memo(next((m for m in memos if m.id == self._detail_id), None))
+        self._layout_detail()
+        self._update_status(len(memos))
+        self.memos_changed.emit()
+
+    def _select_quadrant_memo(self, memo_id: int) -> None:
+        memo = next((m for m in self._memos if m.id == memo_id), None)
+        if memo is None:
+            return
+        self._detail_id = memo_id
+        self.quadrant_view.set_selected(memo_id)
+        self.detail.show_memo(memo)
+        self._layout_detail()
+
     def memo_items(self) -> list[tuple[QListWidgetItem, int]]:
         """列表里的备忘录条目（跳过分组标题）。"""
         out = []
@@ -1941,6 +2008,7 @@ class MainWindow(QMainWindow):
         memo = next((m for m in self._memos if m.id == self._detail_id), None)
         if memo is None:
             self._detail_id = None
+        self.quadrant_view.set_selected(self._detail_id)
         self.detail.show_memo(memo)
         self._layout_detail()
 

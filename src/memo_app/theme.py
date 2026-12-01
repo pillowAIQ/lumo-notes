@@ -434,6 +434,22 @@ QPushButton#toastAction {
 QPushButton#toastAction:hover { text-decoration: underline; }
 QPushButton#toastAction:focus { border: 1px solid $toast_accent; }
 
+QFrame#quadPanel { background: $surface; border: 1px solid $line; border-radius: 10px; }
+QFrame#quadPanel[dropTarget="true"] { border: 1px solid $focus; background: $accent_soft; }
+QLabel#quadTag { font-size: 13px; font-weight: 700; }
+QLabel#quadTitle { font-size: 13px; font-weight: 600; color: $text; }
+QLabel#quadAction { font-size: 11px; color: $muted; }
+QLabel#quadCount { font-size: 11px; color: $muted; padding: 0 6px; }
+QLabel#quadEmpty { font-size: 12px; color: $faint; padding: 18px 0; }
+QScrollArea#quadScroll, QWidget#quadHost { background: transparent; border: none; }
+QWidget#quadCard { border: 1px solid transparent; border-radius: 8px; background: transparent; }
+QWidget#quadCard:hover { background: $hover; }
+QWidget#quadCard[selected="true"] { background: $accent_soft; }
+QWidget#quadCard:focus { border-color: $focus; }
+QLabel#quadText { font-size: 13px; color: $text; }
+QWidget#quadCard QPushButton#doneBtn { border-radius: 9px; }
+QLabel#quadMeta { font-size: 11px; color: $muted; }
+
 QMenu { background: $surface; border: 1px solid $border; border-radius: 10px; padding: 6px; }
 QMenu::item { padding: 8px 28px 8px 12px; border-radius: 6px; color: $text_2; background: transparent; }
 QMenu::item:selected { background: $hover; color: $accent_text; }
@@ -594,6 +610,13 @@ QLabel#memoSeal { font-family: $font_hint; font-size: 12px; color: $accent;
     border: 1px solid $accent; border-radius: 3px; padding: 0; }
 QPushButton#doneBtn { border: 1.3px solid $text_2; background: transparent; }
 QPushButton#doneBtn[done="true"] { background: $text_2; border-color: $text_2; }
+QFrame#quadPanel { border-radius: 0; background: transparent; border: none; border-top: 1px solid $line; }
+QLabel#quadTitle { font-family: $font_title; font-size: 14px; }
+QLabel#quadTag { font-family: $font_title; }
+QLabel#quadAction, QLabel#quadEmpty { font-family: $font_hint; }
+QWidget#quadCard { border-radius: 0; border-bottom: 1px dotted $line; }
+QWidget#quadCard:hover { background: transparent; }
+QLabel#quadText { font-family: $font_body; font-size: 14px; }
 QWidget#filterGroup { background: transparent; border-radius: 0; }
 QPushButton#filterBtn { font-family: $font_title; border-radius: 0; border-bottom: 2px solid transparent; }
 QPushButton#filterBtn:hover { background: transparent; color: $text; }

@@ -67,12 +67,13 @@ ok(not path.exists() and db.memo_image_counts() == {}, "彻底删除时清理图
 
 # ---- 主界面：侧栏排序 / 详情栏 / 输入框粘贴图片 ----
 win = MainWindow(); win.resize(1200, 760); win.show(); QTest.qWait(100)
+win.show_notes(); QTest.qWait(50)
 
 def side_ids():
     out = []
     for i in range(win.side_rows.count()):
         w = win.side_rows.itemAt(i).widget()
-        if isinstance(w, CategoryRow) and w.cat_id and w.isVisible():
+        if isinstance(w, CategoryRow) and w.cat_id > 0 and w.isVisible():
             out.append(w.cat_id)
     return out
 

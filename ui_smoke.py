@@ -287,6 +287,11 @@ def check_ui(app: QApplication) -> None:
     win = MainWindow()
     win.show()
     settle()
+    # 启动默认进入四象限；截图后切到「所有笔记」继续原有列表检查
+    assert win.view_mode == "quadrant" and win.stack.currentWidget() is win.quadrant_view
+    shot(win, "00_quadrants")
+    win.show_notes()
+    settle()
     assert win.memo_count() == 6
     shot(win, "01_main")
     for skin in ("ink", "lavender"):
@@ -621,6 +626,7 @@ def check_ui(app: QApplication) -> None:
     with tempfile.TemporaryDirectory(prefix="memo-empty-") as empty:
         os.environ["MEMO_APP_DATA_DIR"] = empty
         empty_win = MainWindow()
+        empty_win.show_notes()
         empty_win.show()
         settle()
         assert empty_win.list.count() == 0

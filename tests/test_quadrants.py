@@ -133,5 +133,91 @@ class QuadrantSyncTest(unittest.TestCase):
         self.assertEqual(self._by_uuid(uuid).quadrant, 2)
 
 
+_UI_SCRIPT = r'''
+import os, sys
+import memo_app  # noqa: F401
+from PySide6.QtCore import Qt
+from PySide6.QtTest import QTest
+from PySide6.QtWidgets import QApplication
+
+from memo_app import db, theme
+from memo_app.app import CategoryRow, MainWindow, QUADRANT_ROW
+
+app = QApplication(sys.argv)
+theme.apply("", style_key="mica")
+db.init_db()
+
+def ok(cond, msg):
+    if not cond:
+        print("FAIL:", msg, flush=True)
+        os._exit(1)
+
+ids = {name: db.add_memo(name) for name in ("甲", "乙", "丙", "丁", "已完成")}
+db.set_quadrant(ids["甲"], 1)
+db.set_quadrant(ids["乙"], 2)
+db.set_quadrant(ids["丙"], 3)
+db.toggle_done(ids["已完成"])
+
+win = MainWindow(); win.resize(1280, 800); win.show(); QTest.qWait(100)
+view = win.quadrant_view
+
+# 4. 启动默认四象限；侧栏第一行是「四象限」且选中
+rows = [win.side_rows.itemAt(i).widget() for i in range(win.side_rows.count())]
+rows = [w for w in rows if isinstance(w, CategoryRow)]
+ok(win.view_mode == "quadrant" and win.stack.currentWidget() is view, "启动进入四象限")
+ok(rows[0].cat_id == QUADRANT_ROW and rows[0].property("selected"), "侧栏首行四象限且选中")
+ok(rows[1].cat_id == 0 and not rows[1].property("selected"), "所有笔记未选中")
+
+# 5. 四格合计 = 未完成未删除；已完成不出现；象限归属正确
+counts = {q: int(p.count.text()) for q, p in view.panels.items()}
+ok(counts == {1: 1, 2: 1, 3: 1, 4: 1}, f"四格条数 {counts}")
+ok(view.card(ids["已完成"]) is None, "已完成不显示")
+
+# 单击卡片 -> 详情栏打开该条；勾选完成 -> 从四象限消失
+QTest.mouseClick(view.card(ids["乙"]), Qt.MouseButton.LeftButton)
+QTest.qWait(30)
+ok(win.detail.memo is not None and win.detail.memo.id == ids["乙"], "单击打开详情")
+ok(view.card(ids["乙"]).property("selected"), "卡片高亮")
+QTest.mouseClick(view.card(ids["丁"]).done_btn, Qt.MouseButton.LeftButton)
+QTest.qWait(80)
+ok(view.card(ids["丁"]) is None and view.panels[4].count.text() == "0", "完成后移出四象限")
+
+# 在四象限页新建 -> 默认 Q4
+win.input_edit.setText("新想法")
+QTest.keyClick(win.input_edit, Qt.Key.Key_Return)
+QTest.qWait(50)
+new_id = next(m.id for m in db.list_memos() if m.content == "新想法")
+ok(view.card(new_id) is not None and view.panels[4].count.text() == "1", "新建默认进 Q4")
+
+# 8. 四象限页输入搜索词 -> 切到所有笔记显示结果
+win.search_edit.setText("甲")
+QTest.qWait(50)
+ok(win.view_mode == "notes" and win.stack.currentWidget() is win.list, "搜索切到列表")
+ok([mid for _, mid in win.memo_items()] == [ids["甲"]], "搜索结果")
+win.search_edit.clear()
+win.show_quadrants(); QTest.qWait(30)
+ok(win.stack.currentWidget() is view and not win.filter_group.isVisibleTo(win), "切回四象限隐藏筛选条")
+print("ALL OK", flush=True)
+os._exit(0)
+'''
+
+
+class QuadrantViewTest(unittest.TestCase):
+    def test_view(self) -> None:
+        import subprocess
+        data_dir = tempfile.mkdtemp(prefix="memo-quad-")
+        try:
+            env = dict(os.environ)
+            env["PYTHONPATH"] = str(Path(__file__).resolve().parent.parent / "src") + os.pathsep + env.get("PYTHONPATH", "")
+            env["MEMO_APP_DATA_DIR"] = data_dir
+            env["QT_QPA_PLATFORM"] = "offscreen"
+            proc = subprocess.run([sys.executable, "-c", _UI_SCRIPT], env=env, capture_output=True,
+                                  text=True, encoding="utf-8", errors="replace", timeout=120)
+            self.assertIn("ALL OK", proc.stdout, proc.stdout + proc.stderr)
+        finally:
+            import shutil
+            shutil.rmtree(data_dir, ignore_errors=True)
+
+
 if __name__ == "__main__":
     unittest.main()
