@@ -197,6 +197,51 @@ ok([mid for _, mid in win.memo_items()] == [ids["甲"]], "搜索结果")
 win.search_edit.clear()
 win.show_quadrants(); QTest.qWait(30)
 ok(win.stack.currentWidget() is view and not win.filter_group.isVisibleTo(win), "切回四象限隐藏筛选条")
+# 6. 拖放：Q1 的「甲」拖到 Q3 面板
+from PySide6.QtCore import QMimeData, QPointF
+from PySide6.QtGui import QDropEvent, QDragEnterEvent
+from memo_app.quadrant_view import MEMO_MIME
+md = QMimeData(); md.setData(MEMO_MIME, str(ids["甲"]).encode())
+target = view.panels[3]
+target.dragEnterEvent(QDragEnterEvent(QPointF(20, 20).toPoint(), Qt.DropAction.MoveAction, md,
+                                      Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+ok(target.property("dropTarget"), "拖入时高亮目标象限")
+target.dropEvent(QDropEvent(QPointF(20, 20), Qt.DropAction.MoveAction, md,
+                            Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+QTest.qWait(80)
+ok(db.get_memo(ids["甲"]).quadrant == 3, "拖放写库")
+ok(view.card(ids["甲"]) is not None and view.card(ids["甲"]) in view.panels[3].findChildren(type(view.card(ids["甲"]))),
+   "卡片出现在 Q3")
+ok(view.panels[1].count.text() == "0" and not view.panels[3].property("dropTarget"), "Q1 清空且高亮复位")
+bad = QMimeData(); bad.setData(MEMO_MIME, b"not-a-number")
+view.panels[2].dropEvent(QDropEvent(QPointF(5, 5), Qt.DropAction.MoveAction, bad,
+                                    Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier))
+QTest.qWait(30)
+ok(db.get_memo(ids["甲"]).quadrant == 3, "畸形拖放数据被忽略")
+
+# 7a. 详情栏「象限」下拉
+QTest.mouseClick(view.card(ids["乙"]), Qt.MouseButton.LeftButton); QTest.qWait(30)
+combo = win.detail.quadrant
+ok(combo.currentData() == 2, "详情栏回显象限")
+combo.setCurrentIndex(combo.findData(1)); combo.activated.emit(combo.currentIndex())
+QTest.qWait(50)
+ok(db.get_memo(ids["乙"]).quadrant == 1 and view.card(ids["乙"]) in view.panels[1].findChildren(type(view.card(ids["乙"]))),
+   "详情栏改象限并刷新四象限")
+
+# 7b. 列表右键「移到象限 → Q4 …」
+from PySide6.QtCore import QTimer
+from memo_app.quadrant_view import quadrant_label
+win.show_notes(); QTest.qWait(50)
+card = win._card(ids["丙"])
+def pick():
+    menu = QApplication.activePopupWidget()
+    sub = next(a.menu() for a in menu.actions() if a.text() == "移到象限")
+    next(a for a in sub.actions() if a.text() == quadrant_label(4)).trigger()
+    menu.close()
+QTimer.singleShot(100, pick)
+card._show_menu(card.rect().center())  # 真实菜单（模态），由定时器选中菜单项
+QTest.qWait(80)
+ok(db.get_memo(ids["丙"]).quadrant == 4, "列表右键移到 Q4")
 print("ALL OK", flush=True)
 os._exit(0)
 '''

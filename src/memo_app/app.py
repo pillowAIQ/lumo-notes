@@ -43,7 +43,7 @@ from . import nlp_time
 from .category_dialog import CategoryPickerDialog
 from .db import Category, Memo
 from .detail_pane import DetailPane
-from .quadrant_view import QuadrantView
+from .quadrant_view import QUADRANT_INFO, QuadrantView, quadrant_label
 from .icons import make_icon, mark_pixmap, ui_icon
 from .settings_dialog import SettingsView
 from .task_dialog import TaskPropsDialog
@@ -413,8 +413,10 @@ class CategoryRow(QWidget):
 
     def set_selected(self, on: bool) -> None:
         self.setProperty("selected", on)
-        self.style().unpolish(self)
-        self.style().polish(self)
+        # 子标签的样式依赖本行的 selected 属性（QSS 后代选择器），要一起重新应用
+        for w in (self, self.name, self.count_label):
+            w.style().unpolish(w)
+            w.style().polish(w)
 
     def mousePressEvent(self, e):  # noqa: N802
         if e.button() == Qt.MouseButton.LeftButton:
@@ -979,6 +981,12 @@ class MemoItemWidget(QWidget):
                 lambda: self.win.toggle_done(self.memo.id),
             )
             m.addAction("分类…", lambda: self.win.assign_categories(self.memo.id))
+            qm = m.addMenu("移到象限")
+            for q in QUADRANT_INFO:
+                act = qm.addAction(quadrant_label(q),
+                                   lambda q=q: self.win.set_memo_quadrant(self.memo.id, q))
+                act.setCheckable(True)
+                act.setChecked(self.memo.quadrant == q)
             m.addAction("任务属性…", lambda: self.win.edit_task_props(self.memo.id))
             m.addAction("复制", lambda: self.win.copy_text(self.full_text))
             m.addSeparator()
@@ -1391,6 +1399,7 @@ class MainWindow(QMainWindow):
         self.quadrant_view = QuadrantView()
         self.quadrant_view.memo_clicked.connect(self._select_quadrant_memo)
         self.quadrant_view.done_clicked.connect(self.toggle_done)
+        self.quadrant_view.moved.connect(self.set_memo_quadrant)
         self.stack.addWidget(self.quadrant_view)
         maincol.addWidget(self.stack, 1)
 
@@ -1742,7 +1751,6 @@ class MainWindow(QMainWindow):
         self.search_edit.clear()
         self.search_edit.blockSignals(False)
         self.trash_bar.setVisible(on)
-        self.footer_hint.setText("右键恢复  ·  Delete 彻底删除" if on else "双击编辑  ·  右键更多")
         self._layout_detail()
         self.reload()
 
@@ -1839,6 +1847,7 @@ class MainWindow(QMainWindow):
         if quadrant:
             self._reload_quadrants()
             return
+        self.footer_hint.setText("右键恢复  ·  Delete 彻底删除" if self.trash_mode else "双击编辑  ·  右键更多")
         memos = db.list_memos(trash=self.trash_mode, query=query) if self.trash_mode or query else self._all_memos
         if not self.trash_mode:
             memos = self._filter_by_category(memos)
@@ -1937,10 +1946,18 @@ class MainWindow(QMainWindow):
             self._reloading = False
         self.quadrant_view.set_memos(memos, self._detail_id)
         self.stack.setCurrentWidget(self.quadrant_view)
+        self.footer_hint.setText("拖动卡片换象限  ·  单击查看详情")
         self.detail.show_memo(next((m for m in memos if m.id == self._detail_id), None))
         self._layout_detail()
         self._update_status(len(memos))
         self.memos_changed.emit()
+
+    def set_memo_quadrant(self, memo_id: int, quadrant: int) -> None:
+        memo = db.get_memo(memo_id)
+        if memo is None or memo.quadrant == quadrant:
+            return
+        db.set_quadrant(memo_id, quadrant)
+        self.reload()
 
     def _select_quadrant_memo(self, memo_id: int) -> None:
         memo = next((m for m in self._memos if m.id == memo_id), None)

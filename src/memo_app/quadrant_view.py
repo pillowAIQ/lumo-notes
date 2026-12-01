@@ -5,9 +5,10 @@
 """
 from __future__ import annotations
 
-from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QPainter, QPainterPath
+from PySide6.QtCore import QMimeData, QPoint, QRectF, Qt, QTimer, Signal
+from PySide6.QtGui import QDrag, QPainter, QPainterPath
 from PySide6.QtWidgets import (
+    QApplication,
     QFrame,
     QGridLayout,
     QHBoxLayout,
@@ -21,6 +22,8 @@ from PySide6.QtWidgets import (
 
 from . import nlp_time, theme
 from .db import Memo
+
+MEMO_MIME = "application/x-lumo-memo"
 
 # 象限编号 -> (标题, 建议动作, 强调色 token)
 QUADRANT_INFO = {
@@ -56,7 +59,8 @@ class QuadCard(QWidget):
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
         self.setAccessibleName(memo.content)
-        self.setToolTip(memo.content)
+        self.setToolTip(memo.content + "\n拖到其他象限可更改")
+        self._press_pos: QPoint | None = None
         lay = QHBoxLayout(self)
         lay.setContentsMargins(8, 7, 8, 7)
         lay.setSpacing(8)
@@ -100,8 +104,34 @@ class QuadCard(QWidget):
         self.style().unpolish(self)
         self.style().polish(self)
 
+    def mousePressEvent(self, e):  # noqa: N802
+        if e.button() == Qt.MouseButton.LeftButton:
+            self._press_pos = e.position().toPoint()
+        super().mousePressEvent(e)
+
+    def mouseMoveEvent(self, e):  # noqa: N802
+        if (
+            self._press_pos is not None and e.buttons() & Qt.MouseButton.LeftButton
+            and (e.position().toPoint() - self._press_pos).manhattanLength()
+            >= QApplication.startDragDistance()
+        ):
+            self._press_pos = None
+            mime = QMimeData()
+            mime.setData(MEMO_MIME, str(self.memo_id).encode())
+            drag = QDrag(self)
+            drag.setMimeData(mime)
+            drag.setPixmap(self.grab())
+            drag.setHotSpot(QPoint(self.width() // 2, self.height() // 2))
+            drag.exec(Qt.DropAction.MoveAction)
+            return
+        super().mouseMoveEvent(e)
+
     def mouseReleaseEvent(self, e):  # noqa: N802
-        if e.button() == Qt.MouseButton.LeftButton and self.rect().contains(e.position().toPoint()):
+        pressed, self._press_pos = self._press_pos, None
+        if (
+            e.button() == Qt.MouseButton.LeftButton and pressed is not None
+            and self.rect().contains(e.position().toPoint())
+        ):
             self.clicked.emit(self.memo_id)
             return
         super().mouseReleaseEvent(e)
@@ -113,13 +143,28 @@ class QuadCard(QWidget):
         super().keyPressEvent(e)
 
 
+def _dragged_memo_id(e) -> int | None:
+    """拖放边界：只接受本应用卡片的 MIME，解析失败即忽略。"""
+    md = e.mimeData()
+    if not md.hasFormat(MEMO_MIME):
+        return None
+    try:
+        return int(bytes(md.data(MEMO_MIME)).decode())
+    except ValueError:
+        return None
+
+
 class QuadrantPanel(QFrame):
-    """一个象限：标题 + 建议动作 + 条数 + 可滚动卡片列表。"""
+    """一个象限：标题 + 建议动作 + 条数 + 可滚动卡片列表；接受卡片拖入。"""
+
+    dropped = Signal(int, int)  # memo_id, 目标象限
 
     def __init__(self, q: int) -> None:
         super().__init__()
         self.q = q
         self.setObjectName("quadPanel")
+        self.setProperty("dropTarget", False)
+        self.setAcceptDrops(True)
         self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         title, action, _token = QUADRANT_INFO[q]
         self.setAccessibleName(f"Q{q} {title}，{action}")
@@ -165,6 +210,40 @@ class QuadrantPanel(QFrame):
     def accent(self):
         return theme.qc(QUADRANT_INFO[self.q][2])
 
+    def _set_drop_target(self, on: bool) -> None:
+        if self.property("dropTarget") == on:
+            return
+        self.setProperty("dropTarget", on)
+        self.style().unpolish(self)
+        self.style().polish(self)
+
+    def dragEnterEvent(self, e):  # noqa: N802
+        if _dragged_memo_id(e) is None:
+            e.ignore()
+            return
+        self._set_drop_target(True)
+        e.acceptProposedAction()
+
+    def dragMoveEvent(self, e):  # noqa: N802
+        if _dragged_memo_id(e) is None:
+            e.ignore()
+            return
+        e.acceptProposedAction()
+
+    def dragLeaveEvent(self, e):  # noqa: N802
+        self._set_drop_target(False)
+        super().dragLeaveEvent(e)
+
+    def dropEvent(self, e):  # noqa: N802
+        self._set_drop_target(False)
+        mid = _dragged_memo_id(e)
+        if mid is None:
+            e.ignore()
+            return
+        e.acceptProposedAction()
+        # 写库会重建卡片（含正在拖动的那张），推迟到拖放事件返回之后
+        QTimer.singleShot(0, lambda: self.dropped.emit(mid, self.q))
+
     def paintEvent(self, e):  # noqa: N802
         super().paintEvent(e)
         # 顶部一道象限强调色，让四格一眼可辨
@@ -200,6 +279,7 @@ class QuadrantView(QWidget):
 
     memo_clicked = Signal(int)
     done_clicked = Signal(int)
+    moved = Signal(int, int)  # memo_id, 目标象限
 
     def __init__(self) -> None:
         super().__init__()
@@ -210,6 +290,7 @@ class QuadrantView(QWidget):
         self.panels = {q: QuadrantPanel(q) for q in QUADRANT_INFO}
         for q, panel in self.panels.items():
             grid.addWidget(panel, (q - 1) // 2, (q - 1) % 2)
+            panel.dropped.connect(self.moved)
         grid.setRowStretch(0, 1)
         grid.setRowStretch(1, 1)
         grid.setColumnStretch(0, 1)

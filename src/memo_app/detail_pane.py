@@ -33,6 +33,7 @@ from PySide6.QtWidgets import (
 from . import db, images, theme
 from .db import Memo
 from .icons import ui_icon
+from .quadrant_view import QUADRANT_INFO, quadrant_label
 
 ADVANCE_CHOICES = (
     ("到期时提醒", 0),
@@ -393,7 +394,15 @@ class DetailPane(QWidget):
         self.prio_group.idClicked.connect(self._save_priority)
         grid.addWidget(prio_host, 3, 1)
 
-        label("folder", "分类", 4)
+        label("grid", "象限", 4)
+        self.quadrant = QComboBox()
+        self.quadrant.setAccessibleName("象限")
+        for q in QUADRANT_INFO:
+            self.quadrant.addItem(quadrant_label(q), q)
+        self.quadrant.activated.connect(self._save_quadrant)
+        grid.addWidget(self.quadrant, 4, 1)
+
+        label("folder", "分类", 5)
         cat_host = QWidget()
         cl = QHBoxLayout(cat_host)
         cl.setContentsMargins(0, 0, 0, 0)
@@ -408,7 +417,7 @@ class DetailPane(QWidget):
         self.cat_btn.setObjectName("chipGhost")
         self.cat_btn.clicked.connect(lambda: self.memo and self.win.assign_categories(self.memo.id))
         cl.addWidget(self.cat_btn)
-        grid.addWidget(cat_host, 4, 1)
+        grid.addWidget(cat_host, 5, 1)
         grid.setColumnStretch(1, 1)
         lay.addLayout(grid)
         lay.addSpacing(16)
@@ -554,6 +563,7 @@ class DetailPane(QWidget):
             self.recur.setEnabled(has_due)
             self.advance.setToolTip("" if has_due else "先设置截止时间")
             self.recur.setToolTip("" if has_due else "先设置截止时间")
+            self.quadrant.setCurrentIndex(self.quadrant.findData(m.quadrant))
             button = self.prio_group.button(max(0, min(3, m.priority)))
             if button is not None:
                 button.setChecked(True)
@@ -762,6 +772,11 @@ class DetailPane(QWidget):
 
     def _save_recur(self, _index: int) -> None:
         self._set_props(recur=self.recur.currentData())
+
+    def _save_quadrant(self, _index: int) -> None:
+        if self._loading or self.memo is None:
+            return
+        self.win.set_memo_quadrant(self.memo.id, int(self.quadrant.currentData()))
 
     def _save_priority(self, prio: int) -> None:
         if self.memo is not None and prio != self.memo.priority:

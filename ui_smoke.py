@@ -321,6 +321,19 @@ def check_ui(app: QApplication) -> None:
         win._close_detail()
         settle()
         assert win.detail.isVisible() == (style_key == "mica") and win.detail.memo is None
+        # 四象限页：两种风格下截图，并检查四格合计与卡片选中打开详情
+        win.show_quadrants()
+        settle()
+        qv = win.quadrant_view
+        assert sum(int(p.count.text()) for p in qv.panels.values()) == len([m for m in db.list_memos() if not m.is_done])
+        shot(win, f"00_quadrants_{style_key}")
+        win._select_quadrant_memo(task)
+        settle()
+        assert win.detail.isVisible() and win.detail.memo.id == task
+        shot(win, f"00_quadrants_{style_key}_detail")
+        win._close_detail()
+        win.show_notes()
+        settle()
     win.select_memo(task)
     settle()
     win.detail.prio_group.button(2).click()
