@@ -93,6 +93,59 @@ class UpdateTests(unittest.TestCase):
             with self.assertRaises(u.UpdateError): u.launch_installer(Path("anything.exe"), release)
             launch.assert_not_called()
 
+    def test_rate_limited_api_falls_back_to_release_page(self):
+        payload = b"installer"
+        tag = f"v{UPDATE_VERSION}"
+        name = f"Lumo-{UPDATE_VERSION}-windows-x64-setup.exe"
+        base = f"https://github.com/{u.REPOSITORY}/releases/download/{tag}/"
+        asset_host = "https://release-assets.githubusercontent.com/x"
+
+        def site(sums=None, latest_tag=tag, page_code=None, api_code=403):
+            sums = sums if sums is not None else f"{hashlib.sha256(payload).hexdigest()}  {name}\n"
+            seen = []
+            def opener(request, **kw):
+                url, method = request.full_url, request.get_method()
+                seen.append((method, url))
+                if url == u.API_URL:
+                    raise u.urllib.error.HTTPError(url, api_code, "rate limit exceeded", {}, None)
+                if page_code:
+                    raise u.urllib.error.HTTPError(url, page_code, "rate limit exceeded", {}, None)
+                if url == u.RELEASES_URL and method == "HEAD":
+                    return Response(b"", f"https://github.com/{u.REPOSITORY}/releases/tag/{latest_tag}")
+                if url == base + "SHA256SUMS.txt" and method == "GET":
+                    return Response(sums.encode(), asset_host)
+                if url == base + name and method == "HEAD":
+                    return Response(b"", asset_host, len(payload))
+                raise AssertionError(f"unexpected {method} {url}")
+            return opener, seen
+
+        opener, seen = site()
+        release = u.check_release(CURRENT_VERSION, opener)
+        self.assertEqual((release.version, release.name, release.size, release.sha256, release.url),
+                         (UPDATE_VERSION, name, len(payload), hashlib.sha256(payload).hexdigest(), base + name))
+        self.assertIn(u.RELEASES_URL, release.notes)
+        with tempfile.TemporaryDirectory() as temp:
+            path = u.download_installer(release, temp, threading.Event(),
+                                        opener=lambda req, **kw: Response(payload, asset_host, len(payload)))
+            self.assertEqual(path.read_bytes(), payload)
+
+        self.assertIsNone(u.check_release(UPDATE_VERSION, site()[0]))
+        with self.assertRaisesRegex(u.UpdateError, "缺少安装包校验值"):
+            u.check_release(CURRENT_VERSION, site(sums="garbage\n")[0])
+        with self.assertRaisesRegex(u.UpdateError, "发布页地址异常"):
+            u.check_release(CURRENT_VERSION, site(latest_tag="v1.0.0-evil")[0])
+        with self.assertRaisesRegex(u.UpdateError, "打开发布页"):
+            u.check_release(CURRENT_VERSION, site(page_code=429)[0])
+        with self.assertRaises(u.urllib.error.HTTPError):  # 非限流错误不兜底
+            u.check_release(CURRENT_VERSION, site(api_code=500)[0])
+
+    def test_panel_links_release_page(self):
+        with patch.object(u.QDesktopServices, "openUrl") as open_url:
+            panel = u.UpdatePanel()
+            panel.page_button.click()
+            open_url.assert_called_once_with(u.QUrl(u.RELEASES_URL))
+            panel.deleteLater()
+
     def test_close_panel_during_check(self):
         gate = threading.Event()
         def opener(request, **kw):

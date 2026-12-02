@@ -9,12 +9,14 @@ import re
 import subprocess
 import sys
 import threading
+import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
 from dataclasses import dataclass
 
-from PySide6.QtCore import QObject, QStandardPaths, Qt, Signal
+from PySide6.QtCore import QObject, QStandardPaths, Qt, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (
     QApplication, QLabel, QMessageBox, QProgressBar, QPushButton,
     QTextEdit, QVBoxLayout, QWidget,
@@ -25,6 +27,8 @@ from . import theme
 REPOSITORY = "pillowAIQ/lumo-notes"
 API_URL = f"https://api.github.com/repos/{REPOSITORY}/releases/latest"
 RELEASES_URL = f"https://github.com/{REPOSITORY}/releases/latest"
+TAG_URL_RE = rf"https://github\.com/{re.escape(REPOSITORY)}/releases/tag/(v\d+\.\d+\.\d+)"
+RATE_LIMITED = (403, 429)
 MAX_DOWNLOAD = 256 * 1024 * 1024
 MAX_METADATA = 512 * 1024
 HOSTS = {"api.github.com", "github.com", "objects.githubusercontent.com",
@@ -107,12 +111,55 @@ def default_open(request, timeout=15):
 def check_release(current=theme.APP_VERSION, opener=default_open):
     request = urllib.request.Request(API_URL, headers={
         "Accept": "application/vnd.github+json", "User-Agent": f"Lumo/{current}"})
-    with opener(request, timeout=15) as response:
-        trusted_url(response.geturl())
-        data = response.read(MAX_METADATA + 1)
+    try:
+        with opener(request, timeout=15) as response:
+            trusted_url(response.geturl())
+            data = response.read(MAX_METADATA + 1)
+    except urllib.error.HTTPError as error:
+        # 未登录的 API 每个公网 IP 每小时 60 次，共用出口（公司网、代理）很容易用完
+        if error.code not in RATE_LIMITED:
+            raise
+        return check_release_page(current, opener)
     if len(data) > MAX_METADATA:
         raise UpdateError("更新信息过大，已停止检查")
     return parse_release(json.loads(data.decode("utf-8")), current)
+
+
+def check_release_page(current=theme.APP_VERSION, opener=default_open):
+    """API 限流时的兜底：版本取自发布页跳转地址，校验值取自 SHA256SUMS.txt，大小取自安装包响应头。"""
+    headers = {"User-Agent": f"Lumo/{current}"}
+
+    def fetch(url, method):
+        return opener(urllib.request.Request(url, headers=headers, method=method), timeout=15)
+
+    try:
+        with fetch(RELEASES_URL, "HEAD") as response:
+            match = re.fullmatch(TAG_URL_RE, response.geturl())
+        if match is None:
+            raise UpdateError("发布页地址异常，已停止检查")
+        tag = match.group(1)
+        if version_tuple(tag) <= version_tuple(current):
+            return None
+        version = tag.removeprefix("v")
+        name = f"Lumo-{version}-windows-x64-setup.exe"
+        base = f"https://github.com/{REPOSITORY}/releases/download/{tag}/"
+        with fetch(base + "SHA256SUMS.txt", "GET") as response:
+            trusted_url(response.geturl())
+            sums = response.read(64 * 1024).decode("ascii", "replace")
+        with fetch(base + name, "HEAD") as response:
+            trusted_url(response.geturl())
+            length = response.headers.get("Content-Length")
+    except urllib.error.HTTPError as error:
+        raise UpdateError(f"GitHub 暂时限制了更新检查（HTTP {error.code}），请稍后再试，"
+                          "或点「打开发布页」手动下载") from error
+    digests = {n: h.lower() for h, n in re.findall(r"^([0-9a-fA-F]{64}) [ *](\S+)\s*$", sums, re.M)}
+    if name not in digests:
+        raise UpdateError(f"发现 {version}，但发布页缺少安装包校验值，请点「打开发布页」手动下载")
+    size = int(length) if length and length.isdigit() else 0
+    if not 0 < size <= MAX_DOWNLOAD:
+        raise UpdateError("无法确认安装包大小，请点「打开发布页」手动下载")
+    return Release(version, f"更新说明请点「打开发布页」查看：{RELEASES_URL}",
+                   base + name, name, size, digests[name])
 
 
 def verify_installer(path, release):
@@ -285,8 +332,11 @@ class UpdatePanel(QWidget):
         self.download_button = QPushButton("下载新版安装包")
         self.cancel_button = QPushButton("取消下载")
         self.install_button = QPushButton("安装更新并退出轻笺")
+        self.page_button = QPushButton("打开发布页")
+        self.page_button.setToolTip(f"在浏览器打开 {RELEASES_URL}，可手动下载安装包或查看更新说明")
+        self.page_button.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(RELEASES_URL)))
         for widget in (self.version, self.status, self.notes, self.progress, self.check_button,
-                       self.download_button, self.cancel_button, self.install_button):
+                       self.download_button, self.cancel_button, self.install_button, self.page_button):
             root.addWidget(widget)
         self.check_button.clicked.connect(self.service.check)
         self.download_button.clicked.connect(self.service.download)
